@@ -1,50 +1,172 @@
 
+import { db } from '../db';
+import { agentsTable, usersTable } from '../db/schema';
 import { type CreateAgentInput, type Agent } from '../schema';
+import { eq, and } from 'drizzle-orm';
 
 export async function createAgent(input: CreateAgentInput): Promise<Agent> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is creating a new agent profile linked to a user
-  return Promise.resolve({
-    id: 0,
-    user_id: input.user_id,
-    agent_code: input.agent_code,
-    bio: input.bio,
-    profile_image: input.profile_image,
-    is_active: input.is_active,
-    created_at: new Date(),
-    updated_at: new Date()
-  } as Agent);
+  try {
+    // Verify user exists and has 'agent' role
+    const user = await db.select()
+      .from(usersTable)
+      .where(eq(usersTable.id, input.user_id))
+      .execute();
+
+    if (user.length === 0) {
+      throw new Error('User not found');
+    }
+
+    if (user[0].role !== 'agent') {
+      throw new Error('User must have agent role');
+    }
+
+    // Check if agent already exists for this user
+    const existingAgent = await db.select()
+      .from(agentsTable)
+      .where(eq(agentsTable.user_id, input.user_id))
+      .execute();
+
+    if (existingAgent.length > 0) {
+      throw new Error('Agent profile already exists for this user');
+    }
+
+    // Insert agent record
+    const result = await db.insert(agentsTable)
+      .values({
+        user_id: input.user_id,
+        agent_code: input.agent_code,
+        bio: input.bio,
+        profile_image: input.profile_image,
+        is_active: input.is_active
+      })
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Agent creation failed:', error);
+    throw error;
+  }
 }
 
 export async function getAgents(): Promise<Agent[]> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching all active agents with their user details
-  return Promise.resolve([]);
+  try {
+    const result = await db.select()
+      .from(agentsTable)
+      .where(eq(agentsTable.is_active, true))
+      .execute();
+
+    return result;
+  } catch (error) {
+    console.error('Get agents failed:', error);
+    throw error;
+  }
 }
 
 export async function getAgentById(id: number): Promise<Agent | null> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching a specific agent by ID with user details
-  return Promise.resolve(null);
+  try {
+    const result = await db.select()
+      .from(agentsTable)
+      .where(eq(agentsTable.id, id))
+      .execute();
+
+    return result.length > 0 ? result[0] : null;
+  } catch (error) {
+    console.error('Get agent by ID failed:', error);
+    throw error;
+  }
 }
 
 export async function updateAgent(id: number, input: Partial<CreateAgentInput>): Promise<Agent> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is updating agent profile information
-  return Promise.resolve({
-    id,
-    user_id: input.user_id || 0,
-    agent_code: input.agent_code || '',
-    bio: input.bio || null,
-    profile_image: input.profile_image || null,
-    is_active: input.is_active || true,
-    created_at: new Date(),
-    updated_at: new Date()
-  } as Agent);
+  try {
+    // Verify agent exists
+    const existingAgent = await db.select()
+      .from(agentsTable)
+      .where(eq(agentsTable.id, id))
+      .execute();
+
+    if (existingAgent.length === 0) {
+      throw new Error('Agent not found');
+    }
+
+    // If user_id is being updated, verify the new user exists and has agent role
+    if (input.user_id && input.user_id !== existingAgent[0].user_id) {
+      const user = await db.select()
+        .from(usersTable)
+        .where(eq(usersTable.id, input.user_id))
+        .execute();
+
+      if (user.length === 0) {
+        throw new Error('User not found');
+      }
+
+      if (user[0].role !== 'agent') {
+        throw new Error('User must have agent role');
+      }
+
+      // Check if another agent already exists for this user
+      const existingAgentForUser = await db.select()
+        .from(agentsTable)
+        .where(and(
+          eq(agentsTable.user_id, input.user_id),
+          eq(agentsTable.id, id)
+        ))
+        .execute();
+
+      if (existingAgentForUser.length === 0) {
+        // Check if any other agent has this user_id
+        const otherAgent = await db.select()
+          .from(agentsTable)
+          .where(eq(agentsTable.user_id, input.user_id))
+          .execute();
+
+        if (otherAgent.length > 0) {
+          throw new Error('Agent profile already exists for this user');
+        }
+      }
+    }
+
+    // Update agent record
+    const result = await db.update(agentsTable)
+      .set({
+        ...input,
+        updated_at: new Date()
+      })
+      .where(eq(agentsTable.id, id))
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Agent update failed:', error);
+    throw error;
+  }
 }
 
 export async function deleteAgent(id: number): Promise<boolean> {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is soft deleting an agent by setting is_active to false
-  return Promise.resolve(true);
+  try {
+    // Verify agent exists
+    const existingAgent = await db.select()
+      .from(agentsTable)
+      .where(eq(agentsTable.id, id))
+      .execute();
+
+    if (existingAgent.length === 0) {
+      throw new Error('Agent not found');
+    }
+
+    // Soft delete by setting is_active to false
+    await db.update(agentsTable)
+      .set({
+        is_active: false,
+        updated_at: new Date()
+      })
+      .where(eq(agentsTable.id, id))
+      .execute();
+
+    return true;
+  } catch (error) {
+    console.error('Agent deletion failed:', error);
+    throw error;
+  }
 }
